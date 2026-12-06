@@ -184,6 +184,8 @@ form.addEventListener('submit', async event => {
   message.textContent = '';
   renderCart();
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
     const response = await fetch('https://formsubmit.co/ajax/dvs2110@mail.ru', {
       method: 'POST',
@@ -197,20 +199,30 @@ form.addEventListener('submit', async event => {
         'Товары': items.map(({ id, quantity }) => 'Dami ' + id + ' × ' + quantity).join(', '),
         'Итого': formatPrice(items.reduce((sum, item) => sum + item.quantity * item.price, 0)),
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: controller.signal,
     });
     const result = await response.json();
-    if (!response.ok || String(result.success) !== 'true' || /activat|confirm.*email|verify/i.test(result.message || '')) {
-      throw new Error('Email submission was not accepted');
+    const status = String(result?.success).trim().toLowerCase();
+    const activationPending = /(?:activate (?:your|the|this) form|activation (?:email|link)|form (?:is )?not (?:yet )?activated)/i.test(result?.message || '');
+
+    if (activationPending) {
+      message.textContent = 'Почтовый сервис просит подтвердить форму. Корзина сохранена.';
+      return;
     }
+    if (!response.ok || status === 'false') {
+      message.textContent = 'Почтовый сервис вернул ошибку. Корзина сохранена.';
+      return;
+    }
+    if (status !== 'true') throw new Error('Unrecognized submission response');
 
     form.reset();
     for (const { id } of items) setQuantity(id, 0);
     dialog.close();
     thanks.showModal();
   } catch {
-    message.textContent = 'Не удалось отправить предзаказ. Данные и товары остались в корзине. Попробуйте ещё раз.';
+    message.textContent = 'Сайт не получил подтверждение. Заявка могла поступить на почту. Для проверки свяжитесь с магазином: dvs2110@mail.ru.';
   } finally {
+    clearTimeout(timeout);
     sending = false;
     submit.disabled = false;
     submit.textContent = 'Оформить';
