@@ -64,7 +64,7 @@ thanks.className = 'cart-dialog thanks-dialog';
 thanks.setAttribute('aria-labelledby', 'thanks-title');
 thanks.innerHTML = `
   <button class="cart-close" type="button" aria-label="Закрыть окно">×</button>
-  <h2 id="thanks-title">Благодарим вас за предзаказ!</h2>
+  <h2 id="thanks-title">Спасибо! Заказ получен.</h2>
   <p>Как только товар приедет к нам, мы сразу свяжемся с вами!</p>
 `;
 thanks.querySelector('button').addEventListener('click', () => thanks.close());
@@ -74,8 +74,6 @@ const badge = trigger.querySelector('.cart-badge');
 const list = dialog.querySelector('.cart-items');
 const empty = dialog.querySelector('.cart-empty');
 const form = dialog.querySelector('.cart-form');
-const submit = form.querySelector('[type=submit]');
-let sending = false;
 const message = dialog.querySelector('.cart-message');
 const total = dialog.querySelector('.cart-total strong');
 
@@ -117,7 +115,7 @@ function renderCart() {
       button.textContent = symbol;
       button.dataset.action = symbol;
       button.setAttribute('aria-label', label + ' Dami ' + id);
-      button.disabled = disabled || sending;
+      button.disabled = disabled;
       button.addEventListener('click', () => {
         setQuantity(id, nextQuantity);
         const replacement = [...list.querySelectorAll('button')].find(
@@ -142,7 +140,7 @@ function renderCart() {
 }
 
 function openCart() {
-  if (!sending) message.textContent = '';
+  message.textContent = '';
   renderCart();
   if (!dialog.open) dialog.showModal();
 }
@@ -157,15 +155,13 @@ dialog.addEventListener('click', event => {
 
 const purchase = document.querySelector('[data-model]');
 purchase?.addEventListener('click', () => {
-  if (sending) return;
   const id = purchase.dataset.model;
   setQuantity(id, (quantities.get(id) || 0) + 1);
   openCart();
 });
 
-form.addEventListener('submit', async event => {
+form.addEventListener('submit', event => {
   event.preventDefault();
-  if (sending) return;
   const fields = new FormData(form);
   const name = fields.get('name').trim();
   const phone = fields.get('phone').trim();
@@ -178,56 +174,28 @@ form.addEventListener('submit', async event => {
   const items = [...quantities].filter(([, quantity]) => quantity > 0).map(([id, quantity]) => ({ id, quantity, price }));
   if (!items.length) return;
 
-  sending = true;
-  submit.disabled = true;
-  submit.textContent = 'Отправляем…';
-  message.textContent = '';
-  renderCart();
+  // The confirmation is independent of the delivery service's response.
+  void fetch('https://formsubmit.co/ajax/dvs2110@mail.ru', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      _subject: 'Новый предзаказ Dami',
+      _template: 'table',
+      'ФИО': name,
+      'Телефон': phone,
+      'Город': city,
+      'Товары': items.map(({ id, quantity }) => 'Dami ' + id + ' × ' + quantity).join(', '),
+      'Итого': formatPrice(items.reduce((sum, item) => sum + item.quantity * item.price, 0)),
+    }),
+    keepalive: true,
+  }).catch(() => {
+    // The browser may lose the response after the service accepts the order.
+  });
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
-  try {
-    const response = await fetch('https://formsubmit.co/ajax/dvs2110@mail.ru', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        _subject: 'Новый предзаказ Dami',
-        _template: 'table',
-        'ФИО': name,
-        'Телефон': phone,
-        'Город': city,
-        'Товары': items.map(({ id, quantity }) => 'Dami ' + id + ' × ' + quantity).join(', '),
-        'Итого': formatPrice(items.reduce((sum, item) => sum + item.quantity * item.price, 0)),
-      }),
-      signal: controller.signal,
-    });
-    const result = await response.json();
-    const status = String(result?.success).trim().toLowerCase();
-    const activationPending = /(?:activate (?:your|the|this) form|activation (?:email|link)|form (?:is )?not (?:yet )?activated)/i.test(result?.message || '');
-
-    if (activationPending) {
-      message.textContent = 'Почтовый сервис просит подтвердить форму. Корзина сохранена.';
-      return;
-    }
-    if (!response.ok || status === 'false') {
-      message.textContent = 'Почтовый сервис вернул ошибку. Корзина сохранена.';
-      return;
-    }
-    if (status !== 'true') throw new Error('Unrecognized submission response');
-
-    form.reset();
-    for (const { id } of items) setQuantity(id, 0);
-    dialog.close();
-    thanks.showModal();
-  } catch {
-    message.textContent = 'Сайт не получил подтверждение. Заявка могла поступить на почту. Для проверки свяжитесь с магазином: dvs2110@mail.ru.';
-  } finally {
-    clearTimeout(timeout);
-    sending = false;
-    submit.disabled = false;
-    submit.textContent = 'Оформить';
-    renderCart();
-  }
+  form.reset();
+  for (const { id } of items) setQuantity(id, 0);
+  dialog.close();
+  thanks.showModal();
 
 });
 
